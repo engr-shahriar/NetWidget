@@ -10,4 +10,4 @@ if (-not (Test-Path $pyw)) {
     $pyw = if ($py) { Join-Path (Split-Path $py) "pythonw.exe" } else { throw "pythonw.exe not found" }
 }
 Start-Process -FilePath $pyw -ArgumentList "`"$dest\netwidget_win.py`"" -WorkingDirectory $dest
-Write-Host "Updated NetWidget v1.4.0 on Windows 11."
+Write-Host "Updated NetWidget v1.4.1 on Windows 11."

@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
+import fcntl
 import json
 import os
-import socket
+import sys
 import threading
 import time
 import urllib.request
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "engr-shahriar/NetWidget"
 CONFIG_PATH = os.path.expanduser("~/.config/netwidget/config.json")
+LOCK_PATH = os.path.expanduser("~/.config/netwidget/netwidget.lock")
 
 DEFAULT_CONFIG = {
     "opacity": 0.92,
     "pinned": True,
     "show_clock": True,
     "show_weather": True,
+    "show_public_ip": True,
     "weather_city": "Dhaka",
     "weather_lat": 23.8103,
     "weather_lon": 90.4125,
@@ -30,6 +33,17 @@ WEATHER_CODES = {
     0: "Clear", 1: "Mainly Clear", 2: "Partly Cloudy", 3: "Overcast",
     45: "Fog", 61: "Rain", 71: "Snow", 80: "Showers", 95: "Thunderstorm",
 }
+
+def acquire_single_instance_lock():
+    os.makedirs(os.path.dirname(LOCK_PATH), exist_ok=True)
+    fp = open(LOCK_PATH, "w", encoding="utf-8")
+    try:
+        fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return None
+    fp.write(str(os.getpid()))
+    fp.flush()
+    return fp
 
 def fmt_rate(bps: float) -> str:
     if bps < 1024:
@@ -53,14 +67,24 @@ def read_non_loopback_interfaces():
             if name == "lo" or name.startswith("lo"):
                 continue
             fields = rest.split()
-            rx = int(fields[0])
-            tx = int(fields[8])
-            total_rx += rx
-            total_tx += tx
+            total_rx += int(fields[0])
+            total_tx += int(fields[8])
             ifaces.append(name)
         return ifaces, total_rx, total_tx
     except Exception:
         return [], 0, 0
+
+def fetch_public_ip_value():
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                ip = resp.read().decode("utf-8", errors="ignore").strip()
+                if ip and len(ip) <= 45:
+                    return ip
+        except Exception:
+            continue
+    return None
 
 class NetWidgetGTK(Gtk.Window):
     def __init__(self):
@@ -68,30 +92,35 @@ class NetWidgetGTK(Gtk.Window):
         self.cfg = self.load_config()
         self.set_decorated(False)
         self.set_keep_above(bool(self.cfg.get("pinned", True)))
-        self.set_opacity(float(self.cfg.get("opacity", 0.92)))
         self.set_border_width(10)
+
+        css = Gtk.CssProvider()
+        opacity = float(self.cfg.get("opacity", 0.92))
+        css.load_from_data(f"window {{ background-color: rgba(17, 24, 39, {opacity}); color: #f8fafc; border: 1px solid #334155; }}".encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.add(box)
 
         self.lbl_title = Gtk.Label(label=f"NetWidget v{APP_VERSION}", xalign=0)
         self.lbl_ifaces = Gtk.Label(label="Interfaces: ...", xalign=0)
+        self.lbl_pubip = Gtk.Label(label="Public IP: syncing...", xalign=0)
         self.lbl_net = Gtk.Label(label="UP 0 B/s | DOWN 0 B/s", xalign=0)
         self.lbl_clock = Gtk.Label(label="", xalign=0)
         self.lbl_weather = Gtk.Label(label="Weather: syncing...", xalign=0)
         self.lbl_update = Gtk.Label(label="", xalign=0)
 
-        for lbl in (self.lbl_title, self.lbl_ifaces, self.lbl_net, self.lbl_clock, self.lbl_weather, self.lbl_update):
+        for lbl in (self.lbl_title, self.lbl_ifaces, self.lbl_pubip, self.lbl_net, self.lbl_clock, self.lbl_weather, self.lbl_update):
             box.pack_start(lbl, False, False, 0)
 
         _, self.prev_rx, self.prev_tx = read_non_loopback_interfaces()
         self.prev_time = time.monotonic()
 
-        self.apply_visibility()
         self.show_all()
         self.apply_visibility()
 
         GLib.timeout_add_seconds(1, self.tick)
+        threading.Thread(target=self.refresh_public_ip, daemon=True).start()
         if self.cfg.get("show_weather", True):
             threading.Thread(target=self.fetch_weather, daemon=True).start()
         if self.cfg.get("auto_update_check", True):
@@ -106,14 +135,18 @@ class NetWidgetGTK(Gtk.Window):
             pass
         return cfg
 
-    def save_config(self):
-        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(self.cfg, f, indent=2)
-
     def apply_visibility(self):
+        self.lbl_pubip.set_visible(bool(self.cfg.get("show_public_ip", True)))
         self.lbl_clock.set_visible(bool(self.cfg.get("show_clock", True)))
         self.lbl_weather.set_visible(bool(self.cfg.get("show_weather", True)))
+
+    def refresh_public_ip(self):
+        while True:
+            if self.cfg.get("show_public_ip", True):
+                ip = fetch_public_ip_value()
+                text = f"Public IP: {ip}" if ip else "Public IP: unavailable"
+                GLib.idle_add(self.lbl_pubip.set_text, text)
+            time.sleep(300)
 
     def fetch_weather(self):
         try:
@@ -164,6 +197,9 @@ class NetWidgetGTK(Gtk.Window):
         return True
 
 if __name__ == "__main__":
+    lock_fp = acquire_single_instance_lock()
+    if lock_fp is None:
+        sys.exit(0)
     win = NetWidgetGTK()
     win.connect("destroy", Gtk.main_quit)
     Gtk.main()

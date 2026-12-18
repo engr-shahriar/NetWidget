@@ -3,286 +3,301 @@ import os
 import socket
 import threading
 import time
-import tkinter as tk
-from tkinter import colorchooser, ttk
 import urllib.request
-import webbrowser
-import ctypes
-
+import tkinter as tk
+from tkinter import messagebox
 import psutil
 
+APP_VERSION = "1.4.1"
+GITHUB_REPO = "engr-shahriar/NetWidget"
 CONFIG_PATH = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "NetWidget", "config.json")
-GITHUB_URL = "https://github.com/engr-shahriar"
-
-PUBLIC_IP_URLS = (
-    "https://api.ipify.org",
-    "https://ifconfig.me/ip",
-    "https://checkip.amazonaws.com",
-)
-
-SIZE_PRESETS = {
-    "compact": (0.85, 8, 12, 210),
-    "normal": (1.0, 12, 16, 250),
-    "large": (1.2, 16, 20, 300),
-    "xl": (1.4, 20, 24, 350),
-}
 
 DEFAULT_CONFIG = {
-    "bg_hex": "#12161c",
-    "opacity": 0.85,  # 0.15 to 1.00 on Windows layered window
-    "size_preset": "normal",
-    "pin_on_top": True,
-    "x": None,
-    "y": None,
+    "x": 40,
+    "y": 40,
+    "opacity": 0.92,
+    "pinned": True,
+    "show_clock": True,
+    "show_weather": True,
+    "show_public_ip": True,
+    "weather_city": "Dhaka",
+    "weather_lat": 23.8103,
+    "weather_lon": 90.4125,
+    "weather_unit": "C",
+    "auto_update_check": True,
 }
 
+WEATHER_CODES = {
+    0: "Clear", 1: "Mainly Clear", 2: "Partly Cloudy", 3: "Overcast",
+    45: "Fog", 48: "Rime Fog", 51: "Light Drizzle", 61: "Rain",
+    71: "Snow", 80: "Showers", 95: "Thunderstorm",
+}
 
-def load_config():
-    cfg = dict(DEFAULT_CONFIG)
-    try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
-                cfg.update(data)
-    except Exception:
-        pass
-    cfg["opacity"] = max(0.15, min(1.0, float(cfg.get("opacity", 0.85))))
-    return cfg
+def fmt_rate(bps: float) -> str:
+    if bps < 1024:
+        return f"{bps:.0f} B/s"
+    if bps < 1024 * 1024:
+        return f"{bps / 1024:.1f} KB/s"
+    return f"{bps / (1024 * 1024):.2f} MB/s"
 
+def get_non_loopback_interfaces():
+    stats = psutil.net_if_stats()
+    addrs = psutil.net_if_addrs()
+    result = []
+    for iface, st in stats.items():
+        if not st.isup:
+            continue
+        iface_addrs = addrs.get(iface, [])
+        is_loopback = any(
+            getattr(a, "family", None) == socket.AF_INET and a.address.startswith("127.")
+            for a in iface_addrs
+        ) or "loopback" in iface.lower()
+        if is_loopback:
+            continue
+        ipv4 = next((a.address for a in iface_addrs if getattr(a, "family", None) == socket.AF_INET), "no-ip")
+        result.append((iface, ipv4))
+    return result
 
-def save_config(cfg):
-    try:
-        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-    except Exception:
-        pass
-
-
-def human_rate(bps: float) -> str:
-    units = ("B/s", "KB/s", "MB/s", "GB/s")
-    idx = 0
-    while bps >= 1024.0 and idx < len(units) - 1:
-        bps /= 1024.0
-        idx += 1
-    return f"{bps:6.1f} {units[idx]}" if idx > 0 else f"{bps:6.0f} {units[idx]}"
-
-
-def get_local_ip() -> str:
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("1.1.1.1", 80))
-        return s.getsockname()[0]
-    except OSError:
-        return "Unavailable"
-    finally:
-        s.close()
-
-
-def fetch_public_ip() -> str:
-    for url in PUBLIC_IP_URLS:
+def fetch_public_ip_value():
+    endpoints = [
+        "https://api.ipify.org",
+        "https://ifconfig.me/ip",
+        "https://icanhazip.com",
+    ]
+    for url in endpoints:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "NetWidget-Win/1.3"})
-            with urllib.request.urlopen(req, timeout=4) as resp:
+            req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
                 ip = resp.read().decode("utf-8", errors="ignore").strip()
-                if ip:
+                if ip and len(ip) <= 45:
                     return ip
         except Exception:
             continue
-    return "Offline / Unresolved"
-
-
-def hex_to_rgb(h: str):
-    h = h.lstrip("#")
-    return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4))
-
+    return None
 
 class WindowsNetWidget:
     def __init__(self):
-        self.cfg = load_config()
+        self.cfg = self.load_config()
         self.root = tk.Tk()
         self.root.title("NetWidget")
         self.root.overrideredirect(True)
+        self.root.attributes("-topmost", bool(self.cfg.get("pinned", True)))
+        self.root.attributes("-alpha", float(self.cfg.get("opacity", 0.92)))
+        self.root.configure(bg="#111827")
 
-        self._drag_x = 0
-        self._drag_y = 0
-        self._fetching = False
+        x = max(0, int(self.cfg.get("x", 40)))
+        y = max(0, int(self.cfg.get("y", 40)))
+        self.root.geometry(f"+{x}+{y}")
+
+        self.drag_x = 0
+        self.drag_y = 0
+
+        self.frame = tk.Frame(self.root, bg="#111827", padx=12, pady=10, highlightbackground="#334155", highlightthickness=1)
+        self.frame.pack(fill="both", expand=True)
+
+        self.header_lbl = tk.Label(self.frame, text=f"NetWidget v{APP_VERSION}", fg="#38bdf8", bg="#111827", font=("Segoe UI", 10, "bold"), anchor="w")
+        self.header_lbl.pack(fill="x")
+
+        self.iface_lbl = tk.Label(self.frame, text="Interfaces: loading...", fg="#cbd5e1", bg="#111827", font=("Consolas", 8), justify="left", anchor="w")
+        self.iface_lbl.pack(fill="x", pady=(4, 2))
+
+        self.pubip_lbl = tk.Label(self.frame, text="Public IP: syncing...", fg="#93c5fd", bg="#111827", font=("Consolas", 8, "bold"), anchor="w")
+        if self.cfg.get("show_public_ip", True):
+            self.pubip_lbl.pack(fill="x", pady=(0, 4))
+
+        self.net_lbl = tk.Label(self.frame, text="UP 0 B/s  |  DOWN 0 B/s", fg="#4ade80", bg="#111827", font=("Consolas", 9, "bold"), anchor="w")
+        self.net_lbl.pack(fill="x", pady=(2, 4))
+
+        self.clock_lbl = tk.Label(self.frame, text="", fg="#f8fafc", bg="#111827", font=("Consolas", 11, "bold"), anchor="w")
+        if self.cfg.get("show_clock", True):
+            self.clock_lbl.pack(fill="x", pady=(2, 4))
+
+        self.weather_lbl = tk.Label(self.frame, text="Weather: syncing...", fg="#fbbf24", bg="#111827", font=("Segoe UI", 8), justify="left", anchor="w")
+        if self.cfg.get("show_weather", True):
+            self.weather_lbl.pack(fill="x", pady=(2, 2))
+
+        self.update_lbl = tk.Label(self.frame, text="", fg="#94a3b8", bg="#111827", font=("Segoe UI", 8), anchor="w")
+        self.update_lbl.pack(fill="x")
+
+        for w in (self.root, self.frame, self.header_lbl, self.iface_lbl, self.pubip_lbl, self.net_lbl, self.clock_lbl, self.weather_lbl, self.update_lbl):
+            w.bind("<ButtonPress-1>", self.start_drag)
+            w.bind("<B1-Motion>", self.do_drag)
+            w.bind("<ButtonRelease-1>", self.save_position)
+            w.bind("<Button-3>", self.show_menu)
 
         counters = psutil.net_io_counters()
         self.prev_rx = counters.bytes_recv
         self.prev_tx = counters.bytes_sent
         self.prev_time = time.monotonic()
 
-        self.frame = tk.Frame(self.root, bd=1, relief="solid")
-        self.frame.pack(fill="both", expand=True)
-
-        top = tk.Frame(self.frame)
-        top.pack(fill="x")
-        self.lbl_title = tk.Label(top, text="NETWORK MONITOR", font=("Segoe UI", 9, "bold"))
-        self.lbl_title.pack(side="left")
-        self.lbl_pin = tk.Label(top, text="PINNED", font=("Segoe UI", 8, "bold"), fg="#fbbf24")
-        self.lbl_pin.pack(side="right")
-
-        speeds = tk.Frame(self.frame)
-        speeds.pack(fill="x", pady=(4, 2))
-        self.lbl_rx = tk.Label(speeds, text="↓      0 B/s", font=("Consolas", 11, "bold"), fg="#22c55e")
-        self.lbl_rx.pack(side="left")
-        self.lbl_tx = tk.Label(speeds, text="↑      0 B/s", font=("Consolas", 11, "bold"), fg="#38bdf8")
-        self.lbl_tx.pack(side="right")
-
-        self.lbl_local = tk.Label(self.frame, text="Local:  checking...", font=("Consolas", 10), anchor="w")
-        self.lbl_local.pack(fill="x")
-        self.lbl_public = tk.Label(self.frame, text="Public: checking...", font=("Consolas", 10), anchor="w")
-        self.lbl_public.pack(fill="x")
-
-        tk.Frame(self.frame, height=1, bg="#475569").pack(fill="x", pady=(6, 4))
-
-        footer = tk.Frame(self.frame)
-        footer.pack(fill="x")
-        self.lbl_dev = tk.Label(footer, text="Developed by 🐙/engr-shahriar", font=("Segoe UI", 8), cursor="hand2")
-        self.lbl_dev.pack(side="left")
-        self.lbl_dev.bind("<Button-1>", lambda _e: webbrowser.open(GITHUB_URL))
-
-        for w in (self.root, self.frame, top, speeds, footer, self.lbl_title, self.lbl_rx, self.lbl_tx, self.lbl_local, self.lbl_public):
-            w.bind("<ButtonPress-1>", self.start_drag)
-            w.bind("<B1-Motion>", self.do_drag)
-            w.bind("<ButtonRelease-1>", self.stop_drag)
-            w.bind("<Button-3>", self.show_menu)
-
-        self.menu = tk.Menu(self.root, tearoff=0)
-        self.menu.add_command(label="Toggle Pin Over Apps", command=self.toggle_pin)
-        self.menu.add_command(label="Set Opacity (15–100%)...", command=self.open_opacity_dialog)
-        self.menu.add_command(label="Background Color...", command=self.pick_color)
-
-        size_menu = tk.Menu(self.menu, tearoff=0)
-        for key in SIZE_PRESETS:
-            size_menu.add_command(label=key.capitalize(), command=lambda k=key: self.set_size(k))
-        self.menu.add_cascade(label="Widget Size", menu=size_menu)
-        self.menu.add_separator()
-        self.menu.add_command(label="Refresh Public IP", command=self.refresh_public_ip)
-        self.menu.add_command(label="Quit", command=self.quit_app)
-
-        if self.cfg["x"] is not None and self.cfg["y"] is not None:
-            self.root.geometry(f"+{int(self.cfg['x'])}+{int(self.cfg['y'])}")
-
         self.apply_style()
-        self.refresh_public_ip()
-        self.tick()
+        self.root.after(200, self.tick)
+        threading.Thread(target=self.refresh_network_extras, daemon=True).start()
+        if self.cfg.get("show_weather", True):
+            threading.Thread(target=self.fetch_weather, daemon=True).start()
+        if self.cfg.get("auto_update_check", True):
+            threading.Thread(target=self.check_github_update, daemon=True).start()
+
+    def load_config(self):
+        cfg = dict(DEFAULT_CONFIG)
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg.update(json.load(f))
+        except Exception:
+            pass
+        return cfg
+
+    def save_config(self):
+        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(self.cfg, f, indent=2)
 
     def apply_style(self):
-        bg = self.cfg["bg_hex"]
-        r, g, b = hex_to_rgb(bg)
-        luma = 0.299 * r + 0.587 * g + 0.114 * b
-        fg = "#0f172a" if luma > 150 else "#f8fafc"
-        sub = "#334155" if luma > 150 else "#cbd5e1"
-
-        scale, pad_v, pad_h, min_w = SIZE_PRESETS.get(self.cfg["size_preset"], SIZE_PRESETS["normal"])
-        self.frame.configure(bg=bg, padx=pad_h, pady=pad_v, width=min_w)
-        for w in (self.frame,):
-            pass
-        for container in self.frame.winfo_children():
-            if isinstance(container, tk.Frame):
-                container.configure(bg=bg)
-                for child in container.winfo_children():
-                    if isinstance(child, tk.Label) and child not in (self.lbl_rx, self.lbl_tx, self.lbl_pin):
-                        child.configure(bg=bg, fg=sub if child is self.lbl_dev or child is self.lbl_title else fg)
-        for lbl in (self.lbl_local, self.lbl_public):
-            lbl.configure(bg=bg, fg=fg, font=("Consolas", max(8, int(round(10 * scale)))))
-        self.lbl_rx.configure(bg=bg, font=("Consolas", max(9, int(round(11 * scale))), "bold"))
-        self.lbl_tx.configure(bg=bg, font=("Consolas", max(9, int(round(11 * scale))), "bold"))
-        self.lbl_title.configure(bg=bg, fg=sub, font=("Segoe UI", max(8, int(round(9 * scale))), "bold"))
-        self.lbl_pin.configure(bg=bg)
-        self.lbl_dev.configure(bg=bg, fg=sub, font=("Segoe UI", max(7, int(round(8 * scale)))))
-
-        pinned = bool(self.cfg.get("pin_on_top", True))
-        self.root.attributes("-topmost", pinned)
-        self.root.attributes("-alpha", float(self.cfg["opacity"]))
-        self.lbl_pin.configure(text="PINNED" if pinned else "NORMAL")
+        self.root.attributes("-topmost", bool(self.cfg.get("pinned", True)))
+        self.root.attributes("-alpha", float(self.cfg.get("opacity", 0.92)))
+        if self.cfg.get("show_public_ip", True):
+            if not self.pubip_lbl.winfo_manager():
+                self.pubip_lbl.pack(fill="x", pady=(0, 4), before=self.net_lbl)
+        else:
+            self.pubip_lbl.pack_forget()
+        if self.cfg.get("show_clock", True):
+            if not self.clock_lbl.winfo_manager():
+                self.clock_lbl.pack(fill="x", pady=(2, 4), before=self.weather_lbl if self.weather_lbl.winfo_manager() else self.update_lbl)
+        else:
+            self.clock_lbl.pack_forget()
+        if self.cfg.get("show_weather", True):
+            if not self.weather_lbl.winfo_manager():
+                self.weather_lbl.pack(fill="x", pady=(2, 2), before=self.update_lbl)
+        else:
+            self.weather_lbl.pack_forget()
+        self.root.update_idletasks()
+        self.root.deiconify()
+        self.root.lift()
 
     def start_drag(self, event):
-        self._drag_x = event.x_root - self.root.winfo_x()
-        self._drag_y = event.y_root - self.root.winfo_y()
+        self.drag_x = event.x_root - self.root.winfo_x()
+        self.drag_y = event.y_root - self.root.winfo_y()
 
     def do_drag(self, event):
-        x = event.x_root - self._drag_x
-        y = event.y_root - self._drag_y
+        x = max(0, event.x_root - self.drag_x)
+        y = max(0, event.y_root - self.drag_y)
         self.root.geometry(f"+{x}+{y}")
 
-    def stop_drag(self, _event):
+    def save_position(self, _event=None):
         self.cfg["x"] = self.root.winfo_x()
         self.cfg["y"] = self.root.winfo_y()
-        save_config(self.cfg)
+        self.save_config()
 
     def show_menu(self, event):
-        self.menu.tk_popup(event.x_root, event.y_root)
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_checkbutton(label="Pin on Top", command=self.toggle_pin, variable=tk.BooleanVar(value=self.cfg.get("pinned", True)))
+        menu.add_checkbutton(label="Show Public IP", command=self.toggle_public_ip, variable=tk.BooleanVar(value=self.cfg.get("show_public_ip", True)))
+        menu.add_checkbutton(label="Show Clock (with seconds)", command=self.toggle_clock, variable=tk.BooleanVar(value=self.cfg.get("show_clock", True)))
+        menu.add_checkbutton(label="Show Weather & Forecast", command=self.toggle_weather, variable=tk.BooleanVar(value=self.cfg.get("show_weather", True)))
+        menu.add_command(label="Refresh Public IP", command=lambda: threading.Thread(target=self.refresh_network_extras, daemon=True).start())
+        menu.add_command(label="Refresh Weather", command=lambda: threading.Thread(target=self.fetch_weather, daemon=True).start())
+        menu.add_command(label="Check GitHub Updates", command=lambda: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start())
+        menu.add_separator()
+        menu.add_command(label="Quit", command=self.root.destroy)
+        menu.tk_popup(event.x_root, event.y_root)
 
     def toggle_pin(self):
-        self.cfg["pin_on_top"] = not bool(self.cfg.get("pin_on_top", True))
-        save_config(self.cfg)
+        self.cfg["pinned"] = not bool(self.cfg.get("pinned", True))
+        self.save_config()
         self.apply_style()
 
-    def pick_color(self):
-        res = colorchooser.askcolor(color=self.cfg["bg_hex"], parent=self.root, title="Background Color")
-        if res and res[1]:
-            self.cfg["bg_hex"] = res[1]
-            save_config(self.cfg)
-            self.apply_style()
+    def toggle_public_ip(self):
+        self.cfg["show_public_ip"] = not bool(self.cfg.get("show_public_ip", True))
+        self.save_config()
+        self.apply_style()
+        if self.cfg["show_public_ip"]:
+            threading.Thread(target=self.refresh_network_extras, daemon=True).start()
 
-    def set_size(self, key):
-        self.cfg["size_preset"] = key
-        save_config(self.cfg)
+    def toggle_clock(self):
+        self.cfg["show_clock"] = not bool(self.cfg.get("show_clock", True))
+        self.save_config()
         self.apply_style()
 
-    def open_opacity_dialog(self):
-        dlg = tk.Toplevel(self.root)
-        dlg.title("Opacity (15%–100%)")
-        dlg.geometry("300x120")
-        dlg.attributes("-topmost", True)
-        ttk.Label(dlg, text="Window Opacity (100% = Solid)").pack(pady=(12, 4))
-        var = tk.DoubleVar(value=self.cfg["opacity"] * 100.0)
+    def toggle_weather(self):
+        self.cfg["show_weather"] = not bool(self.cfg.get("show_weather", True))
+        self.save_config()
+        self.apply_style()
+        if self.cfg["show_weather"]:
+            threading.Thread(target=self.fetch_weather, daemon=True).start()
 
-        def on_slide(val):
-            self.cfg["opacity"] = max(0.15, min(1.0, float(val) / 100.0))
-            self.root.attributes("-alpha", self.cfg["opacity"])
+    def refresh_network_extras(self):
+        while True:
+            if self.cfg.get("show_public_ip", True):
+                ip = fetch_public_ip_value()
+                text = f"Public IP: {ip}" if ip else "Public IP: unavailable"
+                self.root.after(0, lambda t=text: self.pubip_lbl.config(text=t))
+            time.sleep(300)
 
-        scale = ttk.Scale(dlg, from_=15, to=100, variable=var, command=on_slide)
-        scale.pack(fill="x", padx=16, pady=6)
-        ttk.Button(dlg, text="Save & Close", command=lambda: (save_config(self.cfg), dlg.destroy())).pack(pady=6)
+    def fetch_weather(self):
+        try:
+            lat = self.cfg.get("weather_lat", 23.8103)
+            lon = self.cfg.get("weather_lon", 90.4125)
+            unit = "fahrenheit" if self.cfg.get("weather_unit", "C").upper() == "F" else "celsius"
+            url = (
+                f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+                f"&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code"
+                f"&temperature_unit={unit}&forecast_days=3&timezone=auto"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            cur = data.get("current", {})
+            daily = data.get("daily", {})
+            temp = cur.get("temperature_2m")
+            code = int(cur.get("weather_code", 0))
+            desc = WEATHER_CODES.get(code, f"Code {code}")
+            unit_sym = "°F" if unit == "fahrenheit" else "°C"
+            tmax = daily.get("temperature_2m_max", [None])[0]
+            tmin = daily.get("temperature_2m_min", [None])[0]
+            city = self.cfg.get("weather_city", "Local")
+            text = f"{city}: {temp}{unit_sym} ({desc}) | H:{tmax}{unit_sym} L:{tmin}{unit_sym}"
+            self.root.after(0, lambda t=text: self.weather_lbl.config(text=t))
+        except Exception as exc:
+            self.root.after(0, lambda e=str(exc): self.weather_lbl.config(text=f"Weather unavailable: {e[:36]}"))
 
-    def refresh_public_ip(self):
-        if self._fetching:
-            return
-        self._fetching = True
-
-        def worker():
-            ip = fetch_public_ip()
-            self.root.after(0, lambda: self._set_public_ip(ip))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _set_public_ip(self, ip):
-        self._fetching = False
-        self.lbl_public.configure(text=f"Public: {ip}")
+    def check_github_update(self, interactive=False):
+        try:
+            url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+            req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            tag = (rel.get("tag_name") or "").lstrip("vV")
+            if tag and tag != APP_VERSION:
+                msg = f"Update available: v{tag} (current v{APP_VERSION})"
+                self.root.after(0, lambda m=msg: self.update_lbl.config(text=m, fg="#f97316"))
+                if interactive:
+                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"{msg}\n\n{rel.get('html_url', '')}"))
+            elif interactive:
+                self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"You are on the latest version (v{APP_VERSION})."))
+        except Exception:
+            if interactive:
+                self.root.after(0, lambda: messagebox.showwarning("NetWidget Update", "Could not check GitHub releases right now."))
 
     def tick(self):
-        now = time.monotonic()
+        now_mono = time.monotonic()
         counters = psutil.net_io_counters()
-        dt = max(now - self.prev_time, 1e-3)
-        rx_rate = max(0.0, (counters.bytes_recv - self.prev_rx) / dt)
-        tx_rate = max(0.0, (counters.bytes_sent - self.prev_tx) / dt)
-        self.prev_rx, self.prev_tx, self.prev_time = counters.bytes_recv, counters.bytes_sent, now
-        self.lbl_rx.configure(text=f"↓ {human_rate(rx_rate)}")
-        self.lbl_tx.configure(text=f"↑ {human_rate(tx_rate)}")
-        self.lbl_local.configure(text=f"Local:  {get_local_ip()}")
-        self.root.after(1000, self.tick)
+        dt = max(0.1, now_mono - self.prev_time)
+        rx_rate = (counters.bytes_recv - self.prev_rx) / dt
+        tx_rate = (counters.bytes_sent - self.prev_tx) / dt
+        self.prev_rx = counters.bytes_recv
+        self.prev_tx = counters.bytes_sent
+        self.prev_time = now_mono
 
-    def quit_app(self):
-        save_config(self.cfg)
-        self.root.destroy()
+        ifaces = get_non_loopback_interfaces()
+        iface_text = "\n".join(f"{name}: {ip}" for name, ip in ifaces[:6]) if ifaces else "No active non-loopback interfaces"
+        self.iface_lbl.config(text=iface_text)
+        self.net_lbl.config(text=f"UP {fmt_rate(tx_rate)}  |  DOWN {fmt_rate(rx_rate)}")
+        if self.cfg.get("show_clock", True):
+            self.clock_lbl.config(text=time.strftime("%Y-%m-%d  %H:%M:%S"))
+        self.root.after(1000, self.tick)
 
     def run(self):
         self.root.mainloop()
-
 
 if __name__ == "__main__":
     WindowsNetWidget().run()

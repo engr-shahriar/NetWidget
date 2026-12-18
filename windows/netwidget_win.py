@@ -110,7 +110,7 @@ class WindowsNetWidget:
 
         counters = psutil.net_io_counters()
         self.prev_rx = counters.bytes_recv
-        self.prev_tx = counters.bytes_tx
+        self.prev_tx = counters.bytes_sent
         self.prev_time = time.monotonic()
 
         self.frame = tk.Frame(self.root, bd=1, relief="solid")
@@ -269,8 +269,8 @@ class WindowsNetWidget:
         counters = psutil.net_io_counters()
         dt = max(now - self.prev_time, 1e-3)
         rx_rate = max(0.0, (counters.bytes_recv - self.prev_rx) / dt)
-        tx_rate = max(0.0, (counters.bytes_tx - self.prev_tx) / dt)
-        self.prev_rx, self.prev_tx, self.prev_time = counters.bytes_recv, counters.bytes_tx, now
+        tx_rate = max(0.0, (counters.bytes_sent - self.prev_tx) / dt)
+        self.prev_rx, self.prev_tx, self.prev_time = counters.bytes_recv, counters.bytes_sent, now
         self.lbl_rx.configure(text=f"↓ {human_rate(rx_rate)}")
         self.lbl_tx.configure(text=f"↑ {human_rate(tx_rate)}")
         self.lbl_local.configure(text=f"Local:  {get_local_ip()}")

@@ -1,0 +1,10 @@
+Package: netwidget
+Version: 1.3.0
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.8), python3-gi, gir1.2-gtk-3.0
+Maintainer: engr-shahriar <noreply@github.com>
+Description: Floating Linux network speed and IP monitor widget
+ Shows real-time upload/download speeds, local IP, and public IP with
+ adjustable 0-100% transparency/opacity, size presets, and pin-on-top support.

@@ -1,0 +1,14 @@
+Source: netwidget
+Section: net
+Priority: optional
+Maintainer: Shahriar Kabir <engr-shahriar@users.noreply.github.com>
+Standards-Version: 4.6.2
+Build-Depends: debhelper-compat (= 13)
+
+Package: netwidget
+Architecture: all
+Depends: python3, python3-gi, gir1.2-gtk-3.0
+Description: Cross-platform network monitoring widget (v1.4.0)
+ Displays active non-loopback interfaces, traffic rates, system clock
+ with seconds (toggleable), Open-Meteo weather & forecast, and GitHub
+ release update notifications.

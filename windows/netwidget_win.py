@@ -6,28 +6,32 @@ import time
 import urllib.error
 import urllib.request
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 import psutil
 
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 GITHUB_REPO = "engr-shahriar/NetWidget"
 CONFIG_PATH = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "NetWidget", "config.json")
 
 DEFAULT_CONFIG = {
     "x": 40,
     "y": 40,
-    "opacity": 0.92,
+    "opacity": 0.94,
     "bg_color": "#111827",
     "pinned": True,
-    "show_clock": True,
-    "show_weather": True,
+    "show_interfaces": True,
     "show_public_ip": True,
+    "show_clock": True,
+    "show_date": True,
+    "show_time": True,
+    "show_temperature": True,
+    "show_forecast": True,
+    "auto_update_check": True,
+    "update_check_interval_sec": 300,
     "weather_city": "Dhaka",
     "weather_lat": 23.8103,
     "weather_lon": 90.4125,
     "weather_unit": "C",
-    "auto_update_check": True,
-    "update_check_interval_sec": 300,
     "last_seen_commit": "",
 }
 
@@ -87,7 +91,7 @@ class WindowsNetWidget:
         self.root.title("NetWidget")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", bool(self.cfg.get("pinned", True)))
-        self.root.attributes("-alpha", float(self.cfg.get("opacity", 0.92)))
+        self.root.attributes("-alpha", max(0.2, min(1.0, float(self.cfg.get("opacity", 0.94)))))
         bg = self.cfg.get("bg_color", "#111827")
         self.root.configure(bg=bg)
 
@@ -98,31 +102,20 @@ class WindowsNetWidget:
         self.drag_x = 0
         self.drag_y = 0
 
-        self.frame = tk.Frame(self.root, bg=bg, padx=12, pady=10, highlightbackground="#334155", highlightthickness=1)
+        self.frame = tk.Frame(self.root, bg=bg, padx=12, pady=10, highlightbackground="#475569", highlightthickness=1, relief="raised", bd=1)
         self.frame.pack(fill="both", expand=True)
 
         self.header_lbl = tk.Label(self.frame, text=f"NetWidget v{APP_VERSION}", fg="#38bdf8", bg=bg, font=("Segoe UI", 10, "bold"), anchor="w")
         self.header_lbl.pack(fill="x")
 
         self.iface_lbl = tk.Label(self.frame, text="Interfaces: loading...", fg="#cbd5e1", bg=bg, font=("Consolas", 8), justify="left", anchor="w")
-        self.iface_lbl.pack(fill="x", pady=(4, 2))
-
         self.pubip_lbl = tk.Label(self.frame, text="Public IP: syncing...", fg="#93c5fd", bg=bg, font=("Consolas", 8, "bold"), anchor="w")
-        if self.cfg.get("show_public_ip", True):
-            self.pubip_lbl.pack(fill="x", pady=(0, 4))
-
         self.net_lbl = tk.Label(self.frame, text="UP 0 B/s  |  DOWN 0 B/s", fg="#4ade80", bg=bg, font=("Consolas", 9, "bold"), anchor="w")
-        self.net_lbl.pack(fill="x", pady=(2, 4))
-
         self.clock_lbl = tk.Label(self.frame, text="", fg="#f8fafc", bg=bg, font=("Consolas", 11, "bold"), anchor="w")
-        if self.cfg.get("show_clock", True):
-            self.clock_lbl.pack(fill="x", pady=(2, 4))
-
         self.weather_lbl = tk.Label(self.frame, text="Weather: syncing...", fg="#fbbf24", bg=bg, font=("Segoe UI", 8), justify="left", anchor="w")
-        if self.cfg.get("show_weather", True):
-            self.weather_lbl.pack(fill="x", pady=(2, 2))
-
         self.update_lbl = tk.Label(self.frame, text="", fg="#94a3b8", bg=bg, font=("Segoe UI", 8), anchor="w")
+
+        self.net_lbl.pack(fill="x", pady=(4, 4))
         self.update_lbl.pack(fill="x")
 
         self.widgets = (
@@ -135,6 +128,7 @@ class WindowsNetWidget:
             w.bind("<ButtonRelease-1>", self.save_position)
             w.bind("<Button-3>", self.show_menu)
 
+        self.weather_data = None
         counters = psutil.net_io_counters()
         self.prev_rx = counters.bytes_recv
         self.prev_tx = counters.bytes_sent
@@ -143,7 +137,7 @@ class WindowsNetWidget:
         self.apply_style()
         self.root.after(200, self.tick)
         threading.Thread(target=self.refresh_public_ip_loop, daemon=True).start()
-        if self.cfg.get("show_weather", True):
+        if self.cfg.get("show_temperature", True) or self.cfg.get("show_forecast", True):
             threading.Thread(target=self.fetch_weather, daemon=True).start()
         if self.cfg.get("auto_update_check", True):
             threading.Thread(target=self.monitor_github_loop, daemon=True).start()
@@ -165,16 +159,25 @@ class WindowsNetWidget:
     def apply_style(self):
         bg = self.cfg.get("bg_color", "#111827")
         self.root.attributes("-topmost", bool(self.cfg.get("pinned", True)))
-        self.root.attributes("-alpha", max(0.2, min(1.0, float(self.cfg.get("opacity", 0.92)))))
+        self.root.attributes("-alpha", max(0.2, min(1.0, float(self.cfg.get("opacity", 0.94)))))
         self.root.configure(bg=bg)
         self.frame.configure(bg=bg)
         for lbl in (self.header_lbl, self.iface_lbl, self.pubip_lbl, self.net_lbl, self.clock_lbl, self.weather_lbl, self.update_lbl):
             lbl.configure(bg=bg)
-        if self.cfg.get("show_clock", True):
-            if not self.clock_lbl.winfo_manager():
-                self.clock_lbl.pack(fill="x", pady=(2, 4), before=self.weather_lbl if self.weather_lbl.winfo_manager() else self.update_lbl)
-        else:
-            self.clock_lbl.pack_forget()
+
+        for lbl in (self.iface_lbl, self.pubip_lbl, self.clock_lbl, self.weather_lbl):
+            lbl.pack_forget()
+
+        if self.cfg.get("show_interfaces", True):
+            self.iface_lbl.pack(fill="x", pady=(4, 2), before=self.net_lbl)
+        if self.cfg.get("show_public_ip", True):
+            self.pubip_lbl.pack(fill="x", pady=(0, 4), before=self.net_lbl)
+        if self.cfg.get("show_clock", True) and (self.cfg.get("show_date", True) or self.cfg.get("show_time", True)):
+            self.clock_lbl.pack(fill="x", pady=(2, 4), before=self.update_lbl)
+        if self.cfg.get("show_temperature", True) or self.cfg.get("show_forecast", True):
+            self.weather_lbl.pack(fill="x", pady=(2, 2), before=self.update_lbl)
+        self.render_weather_label()
+
         self.root.update_idletasks()
         self.root.deiconify()
         self.root.lift()
@@ -195,50 +198,68 @@ class WindowsNetWidget:
 
     def show_menu(self, event):
         menu = tk.Menu(self.root, tearoff=0)
-
-        op_menu = tk.Menu(menu, tearoff=0)
-        for val in (0.4, 0.6, 0.75, 0.92, 1.0):
-            op_menu.add_command(label=f"{int(val*100)}%", command=lambda v=val: self.set_opacity_val(v))
-        menu.add_cascade(label="Transparency / Opacity", menu=op_menu)
-
-        bg_menu = tk.Menu(menu, tearoff=0)
-        for label, col in (
-            ("Slate Dark", "#111827"),
-            ("Charcoal", "#1f2937"),
-            ("Midnight Blue", "#0f172a"),
-            ("Black", "#000000"),
-            ("Forest Dark", "#052e16"),
-        ):
-            bg_menu.add_command(label=label, command=lambda c=col: self.set_bg_color(c))
-        menu.add_cascade(label="Background Color", menu=bg_menu)
-
-        menu.add_separator()
-        menu.add_checkbutton(label="Show Clock (with seconds)", command=self.toggle_clock, variable=tk.BooleanVar(value=self.cfg.get("show_clock", True)))
-        menu.add_checkbutton(label="Pin on Top", command=self.toggle_pin, variable=tk.BooleanVar(value=self.cfg.get("pinned", True)))
+        menu.add_command(label="Settings...", command=self.open_settings_dialog)
         menu.add_command(label="Check GitHub Updates", command=lambda: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start())
         menu.add_separator()
         menu.add_command(label="Quit", command=self.root.destroy)
         menu.tk_popup(event.x_root, event.y_root)
 
-    def set_opacity_val(self, val):
-        self.cfg["opacity"] = float(val)
-        self.save_config()
-        self.apply_style()
+    def open_settings_dialog(self):
+        win = tk.Toplevel(self.root)
+        win.title("NetWidget Settings")
+        win.configure(bg="#111827")
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
 
-    def set_bg_color(self, hex_col):
-        self.cfg["bg_color"] = hex_col
-        self.save_config()
-        self.apply_style()
+        pad = {"padx": 12, "pady": 4}
+        tk.Label(win, text="Transparency / Opacity (%)", fg="#e2e8f0", bg="#111827").grid(row=0, column=0, sticky="w", **pad)
+        op_var = tk.IntVar(value=int(round(float(self.cfg.get("opacity", 0.94)) * 100)))
+        ttk.Scale(win, from_=20, to=100, variable=op_var, orient="horizontal", length=180).grid(row=0, column=1, **pad)
 
-    def toggle_pin(self):
-        self.cfg["pinned"] = not bool(self.cfg.get("pinned", True))
-        self.save_config()
-        self.apply_style()
+        tk.Label(win, text="Background Color", fg="#e2e8f0", bg="#111827").grid(row=1, column=0, sticky="w", **pad)
+        bg_presets = ["#111827", "#1f2937", "#0f172a", "#000000", "#052e16"]
+        bg_var = tk.StringVar(value=self.cfg.get("bg_color", "#111827"))
+        ttk.Combobox(win, textvariable=bg_var, values=bg_presets, width=18, state="readonly").grid(row=1, column=1, **pad)
 
-    def toggle_clock(self):
-        self.cfg["show_clock"] = not bool(self.cfg.get("show_clock", True))
-        self.save_config()
-        self.apply_style()
+        keys = [
+            ("show_clock", "Clock"),
+            ("show_interfaces", "Interfaces"),
+            ("show_public_ip", "Public IP"),
+            ("show_date", "Date"),
+            ("show_time", "Time"),
+            ("show_temperature", "Temperature"),
+            ("show_forecast", "Weather Forecast"),
+            ("auto_update_check", "Update Check"),
+        ]
+        vars_map = {}
+        row_idx = 2
+        for k, label in keys:
+            v = tk.BooleanVar(value=bool(self.cfg.get(k, True)))
+            tk.Checkbutton(win, text=label, variable=v, fg="#e2e8f0", bg="#111827", selectcolor="#1f2937", activebackground="#111827").grid(row=row_idx, column=0, columnspan=2, sticky="w", padx=12, pady=2)
+            vars_map[k] = v
+            row_idx += 1
+
+        tk.Label(win, text="Weather City", fg="#e2e8f0", bg="#111827").grid(row=row_idx, column=0, sticky="w", **pad)
+        city_var = tk.StringVar(value=str(self.cfg.get("weather_city", "Dhaka")))
+        tk.Entry(win, textvariable=city_var, width=20).grid(row=row_idx, column=1, **pad)
+        row_idx += 1
+
+        def on_save():
+            self.cfg["opacity"] = round(op_var.get() / 100.0, 2)
+            self.cfg["bg_color"] = bg_var.get()
+            for k, v in vars_map.items():
+                self.cfg[k] = bool(v.get())
+            self.cfg["weather_city"] = city_var.get().strip() or "Local"
+            self.save_config()
+            self.apply_style()
+            if self.cfg.get("show_public_ip", True):
+                threading.Thread(target=self.fetch_public_ip_once, daemon=True).start()
+            if self.cfg.get("show_temperature", True) or self.cfg.get("show_forecast", True):
+                threading.Thread(target=self.fetch_weather, daemon=True).start()
+            win.destroy()
+
+        tk.Button(win, text="Save", command=on_save, bg="#2563eb", fg="white", width=10).grid(row=row_idx, column=0, pady=10)
+        tk.Button(win, text="Cancel", command=win.destroy, bg="#334155", fg="white", width=10).grid(row=row_idx, column=1, pady=10)
 
     def fetch_public_ip_once(self):
         ip = fetch_public_ip_value()
@@ -251,6 +272,17 @@ class WindowsNetWidget:
                 self.fetch_public_ip_once()
             time.sleep(300)
 
+    def render_weather_label(self):
+        if not self.weather_data:
+            return
+        d = self.weather_data
+        parts = [f"{self.cfg.get('weather_city', 'Local')}"]
+        if self.cfg.get("show_temperature", True):
+            parts.append(f"{d['temp']}{d['unit_sym']} ({d['desc']})")
+        if self.cfg.get("show_forecast", True):
+            parts.append(f"H:{d['tmax']}{d['unit_sym']} L:{d['tmin']}{d['unit_sym']}")
+        self.weather_lbl.config(text=" | ".join(parts))
+
     def fetch_weather(self):
         try:
             lat = self.cfg.get("weather_lat", 23.8103)
@@ -258,7 +290,7 @@ class WindowsNetWidget:
             unit = "fahrenheit" if str(self.cfg.get("weather_unit", "C")).upper() == "F" else "celsius"
             url = (
                 f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-                f"&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code"
+                f"&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min"
                 f"&temperature_unit={unit}&forecast_days=3&timezone=auto"
             )
             req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}"})
@@ -266,15 +298,14 @@ class WindowsNetWidget:
                 data = json.loads(resp.read().decode("utf-8"))
             cur = data.get("current", {})
             daily = data.get("daily", {})
-            temp = cur.get("temperature_2m")
-            code = int(cur.get("weather_code", 0))
-            desc = WEATHER_CODES.get(code, f"Code {code}")
-            unit_sym = "°F" if unit == "fahrenheit" else "°C"
-            tmax = daily.get("temperature_2m_max", [None])[0]
-            tmin = daily.get("temperature_2m_min", [None])[0]
-            city = self.cfg.get("weather_city", "Local")
-            text = f"{city}: {temp}{unit_sym} ({desc}) | H:{tmax}{unit_sym} L:{tmin}{unit_sym}"
-            self.root.after(0, lambda t=text: self.weather_lbl.config(text=t))
+            self.weather_data = {
+                "temp": cur.get("temperature_2m"),
+                "desc": WEATHER_CODES.get(int(cur.get("weather_code", 0)), "Weather"),
+                "tmax": daily.get("temperature_2m_max", [None])[0],
+                "tmin": daily.get("temperature_2m_min", [None])[0],
+                "unit_sym": "°F" if unit == "fahrenheit" else "°C",
+            }
+            self.root.after(0, self.render_weather_label)
         except Exception as exc:
             self.root.after(0, lambda e=str(exc): self.weather_lbl.config(text=f"Weather unavailable: {e[:36]}"))
 
@@ -299,7 +330,9 @@ class WindowsNetWidget:
                 msg = f"Update available: v{release_tag}"
                 self.root.after(0, lambda m=msg: self.update_lbl.config(text=m, fg="#f97316"))
                 if interactive:
-                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"{msg}\n\n{release_url}"))
+                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"{msg}
+
+{release_url}"))
                 return
 
             commit_data = self._fetch_json(f"https://api.github.com/repos/{GITHUB_REPO}/commits/main")
@@ -322,7 +355,8 @@ class WindowsNetWidget:
     def monitor_github_loop(self):
         interval = max(60, int(self.cfg.get("update_check_interval_sec", 300)))
         while True:
-            self.check_github_update(interactive=False)
+            if self.cfg.get("auto_update_check", True):
+                self.check_github_update(interactive=False)
             time.sleep(interval)
 
     def tick(self):
@@ -335,12 +369,20 @@ class WindowsNetWidget:
         self.prev_tx = counters.bytes_sent
         self.prev_time = now_mono
 
-        ifaces = get_non_loopback_interfaces()
-        iface_text = "\n".join(f"{name}: {ip}" for name, ip in ifaces[:6]) if ifaces else "No active non-loopback interfaces"
-        self.iface_lbl.config(text=iface_text)
-        self.net_lbl.config(text=f"UP {fmt_rate(tx_rate)}  |  DOWN {fmt_rate(rx_rate)}")
+        if self.cfg.get("show_interfaces", True):
+            ifaces = get_non_loopback_interfaces()
+            iface_text = "
+".join(f"{name}: {ip}" for name, ip in ifaces[:6]) if ifaces else "No active non-loopback interfaces"
+            self.iface_lbl.config(text=iface_text)
+
+        self.lbl_net.set_text(f"UP {fmt_rate(tx_rate)}  |  DOWN {fmt_rate(rx_rate)}")
         if self.cfg.get("show_clock", True):
-            self.clock_lbl.config(text=time.strftime("%Y-%m-%d  %H:%M:%S"))
+            parts = []
+            if self.cfg.get("show_date", True):
+                parts.append(time.strftime("%Y-%m-%d"))
+            if self.cfg.get("show_time", True):
+                parts.append(time.strftime("%H:%M:%S"))
+            self.clock_lbl.config(text="  ".join(parts))
         self.root.after(1000, self.tick)
 
     def run(self):

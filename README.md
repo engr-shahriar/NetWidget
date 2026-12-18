@@ -1,59 +1,53 @@
-# NetWidget
+# NetWidget v1.4.4
 
 Cross-platform desktop network monitoring widget for **Linux (GTK 3)** and **Windows 11 (`tkinter` + `psutil`)**.
 
 ## Features
 - **Interface Monitoring:** Shows all active interfaces except loopback (`lo` / `127.0.0.1`), with IPv4 addresses on Windows.
-- **Public IP Lookup:** Fetches external IP asynchronously using fallback endpoints (`api.ipify.org`, `ifconfig.me/ip`, `icanhazip.com`) with toggleable visibility.
+- **Public IP Lookup:** Fetches external IP asynchronously using fallback endpoints (`api.ipify.org`, `ifconfig.me/ip`, `icanhazip.com`).
 - **Upload / Download Meter:** Real-time `UP` and `DOWN` transfer rates.
-- **System Clock:** Displays local date/time with seconds immediately after the upload/download meter; can be toggled/disabled.
-- **Weather & Forecast:** Current temperature, weather condition, and 3-day high/low forecast from **Open-Meteo** (`api.open-meteo.com`).
-- **GitHub Update Monitoring:** Checks `releases/latest` (gracefully handling 404 when no release is published yet) and falls back to monitoring `commits/main` / `branches/main` so updates are detected without 404 popups.
-- **Appearance Options (Strictly Transparency/Opacity & Background Color):** Right-click menu and config support adjusting **Opacity / Transparency** and **Background Color** (plus Pin on Top and Quit).
+- **System Clock (Date & Time):** Displays local date and time with seconds after the upload/download meter; date and time can be toggled independently.
+- **Weather & Forecast:** Current temperature and 3-day high/low forecast from **Open-Meteo** (`api.open-meteo.com`).
+- **GitHub Update Monitoring:** Checks `releases/latest` (gracefully handling 404 when no release is published yet) and falls back to monitoring `commits/main`.
+- **Unified Settings Dialog:** Right-click menu exposes **Settings...**, **Check GitHub Updates**, and **Quit**. Inside **Settings...**, you can configure and enable/disable:
+  - Transparency / Opacity
+  - Background Color
+  - Clock
+  - Interfaces
+  - Public IP
+  - Date
+  - Time
+  - Temperature
+  - Weather Forecast
+  - Update Check
+  - Weather City
 
 ## Version History
-- **v1.4.3 (Current):**
-  - Fixed GitHub update check `HTTP Error 404: Not Found` when no GitHub Release exists yet (falls back cleanly to `commits/main` / `branches/main` without error dialogs).
-  - Simplified widget customization options to **Opacity / Transparency** and **Background Color** (no extra clutter dialogs).
-  - Updated `windows/install-windows11.bat` to automatically install PyInstaller and build `NetWidget.exe` (`--onefile --windowed`) during installation/upgrade.
-  - Restored complete `README.md` with full historical documentation and instructions.
+- **v1.4.4 (Current):**
+  - Replaced scattered right-click toggles with a unified **Settings...** dialog covering transparency, background color, clock, interfaces, public IP, date, time, temperature, weather forecast, and update check.
+  - Upgraded the Linux GTK 3 widget to a 3D-framed dark card matching the Windows 11 aesthetic (RGBA visual, rounded corners, subtle border/shadow).
+  - Restored complete `README.md`.
+- **v1.4.3:**
+  - Fixed GitHub update check `HTTP Error 404: Not Found` when no GitHub Release exists yet.
+  - Updated `windows/install-windows11.bat` to install `pyinstaller` and build `NetWidget.exe`.
 - **v1.4.2:**
-  - Automated Linux `install.sh` and `update-linux.sh` to install `/usr/local/bin/netwidget`, `netwidget.service` (systemd user unit), and `~/.config/autostart/netwidget.desktop`.
-  - Added Linux `Gtk.EventBox` right-click menu.
-  - Added `windows/build-exe.ps1` and no-CMD launch via `NetWidget.exe` / `pythonw.exe`.
+  - Automated Linux `install.sh` and `update-linux.sh`, added `Gtk.EventBox` right-click menu, added `windows/build-exe.ps1`.
 - **v1.4.1:**
-  - Added public IP lookup, replaced deprecated `Gtk.Window.set_opacity` with CSS `rgba()`, added single-instance lock via `fcntl` (`~/.config/netwidget/netwidget.lock`).
+  - Added public IP lookup, CSS `rgba()` opacity, single-instance lock via `fcntl`.
 - **v1.4.0 & Earlier:**
-  - Fixed Windows 11 `psutil.net_io_counters().bytes_sent` (`AttributeError` from `bytes_tx`), Python 3.14 path detection, non-loopback filtering, clock with seconds, and Open-Meteo weather.
-
-## Linux Installation & Upgrade (Automated)
-```bash
-cd /home/shahriar/Downloads/Untitled\ Folder/netwidget/linux
-bash install.sh
-```
-To upgrade an existing Linux host:
-```bash
-cd /home/shahriar/Downloads/Untitled\ Folder/netwidget/linux
-bash update-linux.sh
-systemctl --user status netwidget.service --no-pager
-```
-
-## Windows 11 Installation, EXE Build & Upgrade
-1. Extract `windows/` files to a folder on Windows 11.
-2. Run `install-windows11.bat` (installs `psutil` + `pyinstaller`, builds `NetWidget.exe` with `--onefile --windowed`, copies to `%LOCALAPPDATA%\NetWidget\NetWidget.exe`, updates Startup shortcut, and launches with no CMD window).
-3. To upgrade an existing Windows 11 host: run `update-windows11.ps1` (or `install-windows11.bat`).
+  - Fixed Windows 11 `psutil.net_io_counters().bytes_sent`, Python 3.14 path detection, non-loopback filtering, clock with seconds, and Open-Meteo weather.
 
 ## Flattening ZIP Into Git Repo & Pushing
 ```bash
 REPO="/home/shahriar/Downloads/Untitled Folder/netwidget"
 TMP_DIR="$(mktemp -d)"
-unzip -o ~/Downloads/NetWidget-v1.4.3.zip -d "$TMP_DIR"
-rsync -a --exclude='.git/' "$TMP_DIR/NetWidget-v1.4.3/" "$REPO/"
+unzip -o ~/Downloads/NetWidget-v1.4.4.zip -d "$TMP_DIR"
+rsync -a --exclude='.git/' "$TMP_DIR/NetWidget-v1.4.4/" "$REPO/"
 rm -rf "$TMP_DIR"
 
 cd "$REPO"
 git add -A
-git commit -m "Release v1.4.3: fix 404 update check, opacity/bg options, auto-build EXE, full README"
-git tag -a v1.4.3 -m "NetWidget v1.4.3"
+git commit -m "Release v1.4.4: unified Settings dialog, 3D Linux widget styling, full README"
+git tag -a v1.4.4 -m "NetWidget v1.4.4"
 git push -u origin main --tags
 ```

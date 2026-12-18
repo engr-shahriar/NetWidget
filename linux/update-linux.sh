@@ -11,4 +11,4 @@ install -m 0644 "$SCRIPT_DIR/netwidget.service" ~/.config/systemd/user/netwidget
 systemctl --user daemon-reload
 systemctl --user enable netwidget.service
 systemctl --user restart netwidget.service 2>/dev/null || true
-echo "Updated NetWidget v1.4.3 on Linux host."
+echo "Updated NetWidget v1.4.4 on Linux host."

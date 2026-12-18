@@ -12,24 +12,28 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 GITHUB_REPO = "engr-shahriar/NetWidget"
 CONFIG_PATH = os.path.expanduser("~/.config/netwidget/config.json")
 LOCK_PATH = os.path.expanduser("~/.config/netwidget/netwidget.lock")
 
 DEFAULT_CONFIG = {
-    "opacity": 0.92,
+    "opacity": 0.94,
     "bg_color": "#111827",
     "pinned": True,
-    "show_clock": True,
-    "show_weather": True,
+    "show_interfaces": True,
     "show_public_ip": True,
+    "show_clock": True,
+    "show_date": True,
+    "show_time": True,
+    "show_temperature": True,
+    "show_forecast": True,
+    "auto_update_check": True,
+    "update_check_interval_sec": 300,
     "weather_city": "Dhaka",
     "weather_lat": 23.8103,
     "weather_lon": 90.4125,
     "weather_unit": "C",
-    "auto_update_check": True,
-    "update_check_interval_sec": 300,
     "last_seen_commit": "",
 }
 
@@ -112,11 +116,17 @@ class NetWidgetGTK(Gtk.Window):
         self.cfg = self.load_config()
         self.set_decorated(False)
         self.set_keep_above(bool(self.cfg.get("pinned", True)))
-        self.set_border_width(10)
+        self.set_resizable(False)
+        self.set_app_paintable(True)
+
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None and screen.is_composited():
+            self.set_visual(visual)
 
         self.css_provider = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(
-            Gdk.Screen.get_default(),
+            screen,
             self.css_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
@@ -127,13 +137,20 @@ class NetWidgetGTK(Gtk.Window):
         event_box.connect("button-press-event", self.on_button_press)
         self.add(event_box)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        event_box.add(box)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        card.set_name("nw-card")
+        card.set_margin_top(10)
+        card.set_margin_bottom(10)
+        card.set_margin_start(12)
+        card.set_margin_end(12)
+        event_box.add(card)
 
-        self.lbl_title = Gtk.Label(label=f"NetWidget v{APP_VERSION}", xalign=0)
+        self.lbl_title = Gtk.Label(xalign=0)
+        self.lbl_title.set_markup(f"<span foreground='#38bdf8' weight='bold'>NetWidget v{APP_VERSION}</span>")
+
         self.lbl_ifaces = Gtk.Label(label="Interfaces: ...", xalign=0)
         self.lbl_pubip = Gtk.Label(label="Public IP: syncing...", xalign=0)
-        self.lbl_net = Gtk.Label(label="UP 0 B/s | DOWN 0 B/s", xalign=0)
+        self.lbl_net = Gtk.Label(label="UP 0 B/s  |  DOWN 0 B/s", xalign=0)
         self.lbl_clock = Gtk.Label(label="", xalign=0)
         self.lbl_weather = Gtk.Label(label="Weather: syncing...", xalign=0)
         self.lbl_update = Gtk.Label(label="", xalign=0)
@@ -142,8 +159,9 @@ class NetWidgetGTK(Gtk.Window):
             self.lbl_title, self.lbl_ifaces, self.lbl_pubip,
             self.lbl_net, self.lbl_clock, self.lbl_weather, self.lbl_update,
         ):
-            box.pack_start(lbl, False, False, 0)
+            card.pack_start(lbl, False, False, 0)
 
+        self.weather_data = None
         _, self.prev_rx, self.prev_tx = read_non_loopback_interfaces()
         self.prev_time = time.monotonic()
 
@@ -152,7 +170,7 @@ class NetWidgetGTK(Gtk.Window):
 
         GLib.timeout_add_seconds(1, self.tick)
         threading.Thread(target=self.refresh_public_ip_loop, daemon=True).start()
-        if self.cfg.get("show_weather", True):
+        if self.cfg.get("show_temperature", True) or self.cfg.get("show_forecast", True):
             threading.Thread(target=self.fetch_weather, daemon=True).start()
         if self.cfg.get("auto_update_check", True):
             threading.Thread(target=self.monitor_github_loop, daemon=True).start()
@@ -173,19 +191,33 @@ class NetWidgetGTK(Gtk.Window):
 
     def apply_css(self):
         r, g, b = hex_to_rgb(self.cfg.get("bg_color", "#111827"))
-        opacity = max(0.2, min(1.0, float(self.cfg.get("opacity", 0.92))))
+        opacity = max(0.2, min(1.0, float(self.cfg.get("opacity", 0.94))))
         css = (
-            f"window, .background {{ background-color: rgba({r}, {g}, {b}, {opacity}); "
-            f"color: #f8fafc; border: 1px solid #334155; }}"
+            "window, .background { background-color: transparent; }
+"
+            f"#nw-card {{ background-color: rgba({r}, {g}, {b}, {opacity}); "
+            "color: #f8fafc; border-radius: 10px; "
+            "border-top: 1px solid #64748b; border-left: 1px solid #475569; "
+            "border-right: 1px solid #0f172a; border-bottom: 2px solid #020617; "
+            "padding: 10px 12px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); }
+"
+            "label { color: #e2e8f0; font-family: "DejaVu Sans Mono", "Consolas", monospace; font-size: 10px; }
+"
         )
         self.css_provider.load_from_data(css.encode("utf-8"))
 
     def apply_visibility(self):
         self.set_keep_above(bool(self.cfg.get("pinned", True)))
         self.apply_css()
+        self.lbl_ifaces.set_visible(bool(self.cfg.get("show_interfaces", True)))
         self.lbl_pubip.set_visible(bool(self.cfg.get("show_public_ip", True)))
-        self.lbl_clock.set_visible(bool(self.cfg.get("show_clock", True)))
-        self.lbl_weather.set_visible(bool(self.cfg.get("show_weather", True)))
+        clock_visible = bool(self.cfg.get("show_clock", True)) and (
+            bool(self.cfg.get("show_date", True)) or bool(self.cfg.get("show_time", True))
+        )
+        self.lbl_clock.set_visible(clock_visible)
+        wx_visible = bool(self.cfg.get("show_temperature", True)) or bool(self.cfg.get("show_forecast", True))
+        self.lbl_weather.set_visible(wx_visible)
+        self.render_weather_label()
 
     def on_button_press(self, _widget, event):
         if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
@@ -198,51 +230,15 @@ class NetWidgetGTK(Gtk.Window):
 
     def open_context_menu(self, event):
         menu = Gtk.Menu()
+        item_settings = Gtk.MenuItem(label="Settings...")
+        item_settings.connect("activate", self.open_settings_dialog)
+        menu.append(item_settings)
 
-        # Transparency / Opacity submenu
-        op_menu = Gtk.Menu()
-        for val in (0.4, 0.6, 0.75, 0.92, 1.0):
-            mi = Gtk.MenuItem(label=f"{int(val*100)}%")
-            mi.connect("activate", lambda _w, v=val: self.set_opacity_val(v))
-            op_menu.append(mi)
-        op_item = Gtk.MenuItem(label="Transparency / Opacity")
-        op_item.set_submenu(op_menu)
-        menu.append(op_item)
-
-        # Background Color submenu
-        bg_menu = Gtk.Menu()
-        for label, col in (
-            ("Slate Dark", "#111827"),
-            ("Charcoal", "#1f2937"),
-            ("Midnight Blue", "#0f172a"),
-            ("Black", "#000000"),
-            ("Forest Dark", "#052e16"),
-        ):
-            mi = Gtk.MenuItem(label=label)
-            mi.connect("activate", lambda _w, c=col: self.set_bg_color(c))
-            bg_menu.append(mi)
-        bg_item = Gtk.MenuItem(label="Background Color")
-        bg_item.set_submenu(bg_menu)
-        menu.append(bg_item)
+        item_upd = Gtk.MenuItem(label="Check GitHub Updates")
+        item_upd.connect("activate", lambda _w: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start())
+        menu.append(item_upd)
 
         menu.append(Gtk.SeparatorMenuItem())
-
-        item_clock = Gtk.CheckMenuItem(label="Show Clock (with seconds)")
-        item_clock.set_active(bool(self.cfg.get("show_clock", True)))
-        item_clock.connect("toggled", self.on_toggle_cfg, "show_clock")
-        menu.append(item_clock)
-
-        item_pin = Gtk.CheckMenuItem(label="Pin on Top")
-        item_pin.set_active(bool(self.cfg.get("pinned", True)))
-        item_pin.connect("toggled", self.on_toggle_cfg, "pinned")
-        menu.append(item_pin)
-
-        item_chk = Gtk.MenuItem(label="Check GitHub Updates")
-        item_chk.connect("activate", lambda _w: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start())
-        menu.append(item_chk)
-
-        menu.append(Gtk.SeparatorMenuItem())
-
         item_quit = Gtk.MenuItem(label="Quit")
         item_quit.connect("activate", lambda _w: Gtk.main_quit())
         menu.append(item_quit)
@@ -250,20 +246,78 @@ class NetWidgetGTK(Gtk.Window):
         menu.show_all()
         menu.popup_at_pointer(event)
 
-    def set_opacity_val(self, val):
-        self.cfg["opacity"] = float(val)
-        self.save_config()
-        self.apply_css()
+    def open_settings_dialog(self, _widget):
+        dlg = Gtk.Dialog(title="NetWidget Settings", transient_for=self, flags=0)
+        dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_SAVE, Gtk.ResponseType.OK)
+        box = dlg.get_content_area()
+        box.set_spacing(6)
+        box.set_border_width(12)
 
-    def set_bg_color(self, hex_col):
-        self.cfg["bg_color"] = hex_col
-        self.save_config()
-        self.apply_css()
+        def add_row(label_text, widget):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            row.pack_start(Gtk.Label(label=label_text, xalign=0), False, False, 0)
+            row.pack_end(widget, False, False, 0)
+            box.add(row)
+            return widget
 
-    def on_toggle_cfg(self, item, key):
-        self.cfg[key] = bool(item.get_active())
-        self.save_config()
-        self.apply_visibility()
+        adj = Gtk.Adjustment(value=float(self.cfg.get("opacity", 0.94)) * 100, lower=20, upper=100, step_increment=5)
+        scale_opacity = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
+        scale_opacity.set_digits(0)
+        scale_opacity.set_size_request(180, -1)
+        add_row("Transparency / Opacity (%)", scale_opacity)
+
+        combo_bg = Gtk.ComboBoxText()
+        bg_presets = [
+            ("#111827", "Slate Dark"),
+            ("#1f2937", "Charcoal"),
+            ("#0f172a", "Midnight Blue"),
+            ("#000000", "Black"),
+            ("#052e16", "Forest Dark"),
+        ]
+        current_bg = self.cfg.get("bg_color", "#111827")
+        active_idx = 0
+        for i, (col, name) in enumerate(bg_presets):
+            combo_bg.append_text(f"{name} ({col})")
+            if col.lower() == current_bg.lower():
+                active_idx = i
+        combo_bg.set_active(active_idx)
+        add_row("Background Color", combo_bg)
+
+        checks = {}
+        for key, title in (
+            ("show_clock", "Clock"),
+            ("show_interfaces", "Interfaces"),
+            ("show_public_ip", "Public IP"),
+            ("show_date", "Date"),
+            ("show_time", "Time"),
+            ("show_temperature", "Temperature"),
+            ("show_forecast", "Weather Forecast"),
+            ("auto_update_check", "Update Check"),
+        ):
+            chk = Gtk.CheckButton(label=title)
+            chk.set_active(bool(self.cfg.get(key, True)))
+            box.add(chk)
+            checks[key] = chk
+
+        entry_city = Gtk.Entry(text=str(self.cfg.get("weather_city", "Dhaka")))
+        add_row("Weather City", entry_city)
+
+        dlg.show_all()
+        if dlg.run() == Gtk.ResponseType.OK:
+            self.cfg["opacity"] = round(scale_opacity.get_value() / 100.0, 2)
+            sel = combo_bg.get_active()
+            if 0 <= sel < len(bg_presets):
+                self.cfg["bg_color"] = bg_presets[sel][0]
+            for key, chk in checks.items():
+                self.cfg[key] = bool(chk.get_active())
+            self.cfg["weather_city"] = entry_city.get_text().strip() or "Local"
+            self.save_config()
+            self.apply_visibility()
+            if self.cfg.get("show_public_ip", True):
+                threading.Thread(target=self.fetch_public_ip_once, daemon=True).start()
+            if self.cfg.get("show_temperature", True) or self.cfg.get("show_forecast", True):
+                threading.Thread(target=self.fetch_weather, daemon=True).start()
+        dlg.destroy()
 
     def fetch_public_ip_once(self):
         ip = fetch_public_ip_value()
@@ -275,6 +329,17 @@ class NetWidgetGTK(Gtk.Window):
             if self.cfg.get("show_public_ip", True):
                 self.fetch_public_ip_once()
             time.sleep(300)
+
+    def render_weather_label(self):
+        if not self.weather_data:
+            return
+        d = self.weather_data
+        parts = [f"{self.cfg.get('weather_city', 'Local')}"]
+        if self.cfg.get("show_temperature", True):
+            parts.append(f"{d['temp']}{d['unit_sym']} ({d['desc']})")
+        if self.cfg.get("show_forecast", True):
+            parts.append(f"H:{d['tmax']}{d['unit_sym']} L:{d['tmin']}{d['unit_sym']}")
+        self.lbl_weather.set_text(" | ".join(parts))
 
     def fetch_weather(self):
         try:
@@ -291,12 +356,14 @@ class NetWidgetGTK(Gtk.Window):
                 data = json.loads(resp.read().decode("utf-8"))
             cur = data.get("current", {})
             daily = data.get("daily", {})
-            unit_sym = "°F" if unit == "fahrenheit" else "°C"
-            desc = WEATHER_CODES.get(int(cur.get("weather_code", 0)), "Weather")
-            tmax = daily.get("temperature_2m_max", [None])[0]
-            tmin = daily.get("temperature_2m_min", [None])[0]
-            text = f"{self.cfg.get('weather_city', 'Local')}: {cur.get('temperature_2m')}{unit_sym} ({desc}) | H:{tmax}{unit_sym} L:{tmin}{unit_sym}"
-            GLib.idle_add(self.lbl_weather.set_text, text)
+            self.weather_data = {
+                "temp": cur.get("temperature_2m"),
+                "desc": WEATHER_CODES.get(int(cur.get("weather_code", 0)), "Weather"),
+                "tmax": daily.get("temperature_2m_max", [None])[0],
+                "tmin": daily.get("temperature_2m_min", [None])[0],
+                "unit_sym": "°F" if unit == "fahrenheit" else "°C",
+            }
+            GLib.idle_add(self.render_weather_label)
         except Exception as exc:
             GLib.idle_add(self.lbl_weather.set_text, f"Weather err: {str(exc)[:32]}")
 
@@ -321,7 +388,8 @@ class NetWidgetGTK(Gtk.Window):
                 msg = f"Update available: v{release_tag}"
                 GLib.idle_add(self.lbl_update.set_text, msg)
                 if interactive:
-                    GLib.idle_add(self.show_info_dialog, "NetWidget Update", f"{msg}\n{release_url}")
+                    GLib.idle_add(self.show_info_dialog, "NetWidget Update", f"{msg}
+{release_url}")
                 return
 
             commit_data = self._fetch_json(f"https://api.github.com/repos/{GITHUB_REPO}/commits/main")
@@ -350,7 +418,8 @@ class NetWidgetGTK(Gtk.Window):
     def monitor_github_loop(self):
         interval = max(60, int(self.cfg.get("update_check_interval_sec", 300)))
         while True:
-            self.check_github_update(interactive=False)
+            if self.cfg.get("auto_update_check", True):
+                self.check_github_update(interactive=False)
             time.sleep(interval)
 
     def tick(self):
@@ -361,10 +430,17 @@ class NetWidgetGTK(Gtk.Window):
         tx_rate = (tx - self.prev_tx) / dt
         self.prev_rx, self.prev_tx, self.prev_time = rx, tx, now
 
-        self.lbl_ifaces.set_text("IF: " + (", ".join(ifaces) if ifaces else "none"))
-        self.lbl_net.set_text(f"UP {fmt_rate(tx_rate)} | DOWN {fmt_rate(rx_rate)}")
+        if self.cfg.get("show_interfaces", True):
+            self.lbl_ifaces.set_text("IF: " + (", ".join(ifaces) if ifaces else "none"))
+        self.lbl_net.set_text(f"UP {fmt_rate(tx_rate)}  |  DOWN {fmt_rate(rx_rate)}")
+
         if self.cfg.get("show_clock", True):
-            self.lbl_clock.set_text(time.strftime("%Y-%m-%d %H:%M:%S"))
+            parts = []
+            if self.cfg.get("show_date", True):
+                parts.append(time.strftime("%Y-%m-%d"))
+            if self.cfg.get("show_time", True):
+                parts.append(time.strftime("%H:%M:%S"))
+            self.lbl_clock.set_text("  ".join(parts))
         return True
 
 if __name__ == "__main__":

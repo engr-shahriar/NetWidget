@@ -3,12 +3,13 @@ import os
 import socket
 import threading
 import time
+import urllib.error
 import urllib.request
 import tkinter as tk
 from tkinter import messagebox
 import psutil
 
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 GITHUB_REPO = "engr-shahriar/NetWidget"
 CONFIG_PATH = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "NetWidget", "config.json")
 
@@ -16,6 +17,7 @@ DEFAULT_CONFIG = {
     "x": 40,
     "y": 40,
     "opacity": 0.92,
+    "bg_color": "#111827",
     "pinned": True,
     "show_clock": True,
     "show_weather": True,
@@ -31,8 +33,7 @@ DEFAULT_CONFIG = {
 
 WEATHER_CODES = {
     0: "Clear", 1: "Mainly Clear", 2: "Partly Cloudy", 3: "Overcast",
-    45: "Fog", 48: "Rime Fog", 51: "Light Drizzle", 61: "Rain",
-    71: "Snow", 80: "Showers", 95: "Thunderstorm",
+    45: "Fog", 61: "Rain", 71: "Snow", 80: "Showers", 95: "Thunderstorm",
 }
 
 def parse_version(v: str):
@@ -87,7 +88,8 @@ class WindowsNetWidget:
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", bool(self.cfg.get("pinned", True)))
         self.root.attributes("-alpha", float(self.cfg.get("opacity", 0.92)))
-        self.root.configure(bg="#111827")
+        bg = self.cfg.get("bg_color", "#111827")
+        self.root.configure(bg=bg)
 
         x = max(0, int(self.cfg.get("x", 40)))
         y = max(0, int(self.cfg.get("y", 40)))
@@ -96,34 +98,38 @@ class WindowsNetWidget:
         self.drag_x = 0
         self.drag_y = 0
 
-        self.frame = tk.Frame(self.root, bg="#111827", padx=12, pady=10, highlightbackground="#334155", highlightthickness=1)
+        self.frame = tk.Frame(self.root, bg=bg, padx=12, pady=10, highlightbackground="#334155", highlightthickness=1)
         self.frame.pack(fill="both", expand=True)
 
-        self.header_lbl = tk.Label(self.frame, text=f"NetWidget v{APP_VERSION}", fg="#38bdf8", bg="#111827", font=("Segoe UI", 10, "bold"), anchor="w")
+        self.header_lbl = tk.Label(self.frame, text=f"NetWidget v{APP_VERSION}", fg="#38bdf8", bg=bg, font=("Segoe UI", 10, "bold"), anchor="w")
         self.header_lbl.pack(fill="x")
 
-        self.iface_lbl = tk.Label(self.frame, text="Interfaces: loading...", fg="#cbd5e1", bg="#111827", font=("Consolas", 8), justify="left", anchor="w")
+        self.iface_lbl = tk.Label(self.frame, text="Interfaces: loading...", fg="#cbd5e1", bg=bg, font=("Consolas", 8), justify="left", anchor="w")
         self.iface_lbl.pack(fill="x", pady=(4, 2))
 
-        self.pubip_lbl = tk.Label(self.frame, text="Public IP: syncing...", fg="#93c5fd", bg="#111827", font=("Consolas", 8, "bold"), anchor="w")
+        self.pubip_lbl = tk.Label(self.frame, text="Public IP: syncing...", fg="#93c5fd", bg=bg, font=("Consolas", 8, "bold"), anchor="w")
         if self.cfg.get("show_public_ip", True):
             self.pubip_lbl.pack(fill="x", pady=(0, 4))
 
-        self.net_lbl = tk.Label(self.frame, text="UP 0 B/s  |  DOWN 0 B/s", fg="#4ade80", bg="#111827", font=("Consolas", 9, "bold"), anchor="w")
+        self.net_lbl = tk.Label(self.frame, text="UP 0 B/s  |  DOWN 0 B/s", fg="#4ade80", bg=bg, font=("Consolas", 9, "bold"), anchor="w")
         self.net_lbl.pack(fill="x", pady=(2, 4))
 
-        self.clock_lbl = tk.Label(self.frame, text="", fg="#f8fafc", bg="#111827", font=("Consolas", 11, "bold"), anchor="w")
+        self.clock_lbl = tk.Label(self.frame, text="", fg="#f8fafc", bg=bg, font=("Consolas", 11, "bold"), anchor="w")
         if self.cfg.get("show_clock", True):
             self.clock_lbl.pack(fill="x", pady=(2, 4))
 
-        self.weather_lbl = tk.Label(self.frame, text="Weather: syncing...", fg="#fbbf24", bg="#111827", font=("Segoe UI", 8), justify="left", anchor="w")
+        self.weather_lbl = tk.Label(self.frame, text="Weather: syncing...", fg="#fbbf24", bg=bg, font=("Segoe UI", 8), justify="left", anchor="w")
         if self.cfg.get("show_weather", True):
             self.weather_lbl.pack(fill="x", pady=(2, 2))
 
-        self.update_lbl = tk.Label(self.frame, text="", fg="#94a3b8", bg="#111827", font=("Segoe UI", 8), anchor="w")
+        self.update_lbl = tk.Label(self.frame, text="", fg="#94a3b8", bg=bg, font=("Segoe UI", 8), anchor="w")
         self.update_lbl.pack(fill="x")
 
-        for w in (self.root, self.frame, self.header_lbl, self.iface_lbl, self.pubip_lbl, self.net_lbl, self.clock_lbl, self.weather_lbl, self.update_lbl):
+        self.widgets = (
+            self.root, self.frame, self.header_lbl, self.iface_lbl,
+            self.pubip_lbl, self.net_lbl, self.clock_lbl, self.weather_lbl, self.update_lbl,
+        )
+        for w in self.widgets:
             w.bind("<ButtonPress-1>", self.start_drag)
             w.bind("<B1-Motion>", self.do_drag)
             w.bind("<ButtonRelease-1>", self.save_position)
@@ -157,23 +163,18 @@ class WindowsNetWidget:
             json.dump(self.cfg, f, indent=2)
 
     def apply_style(self):
+        bg = self.cfg.get("bg_color", "#111827")
         self.root.attributes("-topmost", bool(self.cfg.get("pinned", True)))
-        self.root.attributes("-alpha", float(self.cfg.get("opacity", 0.92)))
-        if self.cfg.get("show_public_ip", True):
-            if not self.pubip_lbl.winfo_manager():
-                self.pubip_lbl.pack(fill="x", pady=(0, 4), before=self.net_lbl)
-        else:
-            self.pubip_lbl.pack_forget()
+        self.root.attributes("-alpha", max(0.2, min(1.0, float(self.cfg.get("opacity", 0.92)))))
+        self.root.configure(bg=bg)
+        self.frame.configure(bg=bg)
+        for lbl in (self.header_lbl, self.iface_lbl, self.pubip_lbl, self.net_lbl, self.clock_lbl, self.weather_lbl, self.update_lbl):
+            lbl.configure(bg=bg)
         if self.cfg.get("show_clock", True):
             if not self.clock_lbl.winfo_manager():
                 self.clock_lbl.pack(fill="x", pady=(2, 4), before=self.weather_lbl if self.weather_lbl.winfo_manager() else self.update_lbl)
         else:
             self.clock_lbl.pack_forget()
-        if self.cfg.get("show_weather", True):
-            if not self.weather_lbl.winfo_manager():
-                self.weather_lbl.pack(fill="x", pady=(2, 2), before=self.update_lbl)
-        else:
-            self.weather_lbl.pack_forget()
         self.root.update_idletasks()
         self.root.deiconify()
         self.root.lift()
@@ -194,40 +195,50 @@ class WindowsNetWidget:
 
     def show_menu(self, event):
         menu = tk.Menu(self.root, tearoff=0)
-        menu.add_checkbutton(label="Pin on Top", command=self.toggle_pin, variable=tk.BooleanVar(value=self.cfg.get("pinned", True)))
-        menu.add_checkbutton(label="Show Public IP", command=self.toggle_public_ip, variable=tk.BooleanVar(value=self.cfg.get("show_public_ip", True)))
+
+        op_menu = tk.Menu(menu, tearoff=0)
+        for val in (0.4, 0.6, 0.75, 0.92, 1.0):
+            op_menu.add_command(label=f"{int(val*100)}%", command=lambda v=val: self.set_opacity_val(v))
+        menu.add_cascade(label="Transparency / Opacity", menu=op_menu)
+
+        bg_menu = tk.Menu(menu, tearoff=0)
+        for label, col in (
+            ("Slate Dark", "#111827"),
+            ("Charcoal", "#1f2937"),
+            ("Midnight Blue", "#0f172a"),
+            ("Black", "#000000"),
+            ("Forest Dark", "#052e16"),
+        ):
+            bg_menu.add_command(label=label, command=lambda c=col: self.set_bg_color(c))
+        menu.add_cascade(label="Background Color", menu=bg_menu)
+
+        menu.add_separator()
         menu.add_checkbutton(label="Show Clock (with seconds)", command=self.toggle_clock, variable=tk.BooleanVar(value=self.cfg.get("show_clock", True)))
-        menu.add_checkbutton(label="Show Weather & Forecast", command=self.toggle_weather, variable=tk.BooleanVar(value=self.cfg.get("show_weather", True)))
-        menu.add_command(label="Refresh Public IP", command=lambda: threading.Thread(target=self.fetch_public_ip_once, daemon=True).start())
-        menu.add_command(label="Refresh Weather", command=lambda: threading.Thread(target=self.fetch_weather, daemon=True).start())
+        menu.add_checkbutton(label="Pin on Top", command=self.toggle_pin, variable=tk.BooleanVar(value=self.cfg.get("pinned", True)))
         menu.add_command(label="Check GitHub Updates", command=lambda: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start())
         menu.add_separator()
         menu.add_command(label="Quit", command=self.root.destroy)
         menu.tk_popup(event.x_root, event.y_root)
+
+    def set_opacity_val(self, val):
+        self.cfg["opacity"] = float(val)
+        self.save_config()
+        self.apply_style()
+
+    def set_bg_color(self, hex_col):
+        self.cfg["bg_color"] = hex_col
+        self.save_config()
+        self.apply_style()
 
     def toggle_pin(self):
         self.cfg["pinned"] = not bool(self.cfg.get("pinned", True))
         self.save_config()
         self.apply_style()
 
-    def toggle_public_ip(self):
-        self.cfg["show_public_ip"] = not bool(self.cfg.get("show_public_ip", True))
-        self.save_config()
-        self.apply_style()
-        if self.cfg["show_public_ip"]:
-            threading.Thread(target=self.fetch_public_ip_once, daemon=True).start()
-
     def toggle_clock(self):
         self.cfg["show_clock"] = not bool(self.cfg.get("show_clock", True))
         self.save_config()
         self.apply_style()
-
-    def toggle_weather(self):
-        self.cfg["show_weather"] = not bool(self.cfg.get("show_weather", True))
-        self.save_config()
-        self.apply_style()
-        if self.cfg["show_weather"]:
-            threading.Thread(target=self.fetch_weather, daemon=True).start()
 
     def fetch_public_ip_once(self):
         ip = fetch_public_ip_value()
@@ -267,39 +278,46 @@ class WindowsNetWidget:
         except Exception as exc:
             self.root.after(0, lambda e=str(exc): self.weather_lbl.config(text=f"Weather unavailable: {e[:36]}"))
 
+    def _fetch_json(self, url):
+        req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     def check_github_update(self, interactive=False):
         try:
-            url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-            req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}", "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                rel = json.loads(resp.read().decode("utf-8"))
-            tag = (rel.get("tag_name") or "").lstrip("vV")
-            if tag and parse_version(tag) > parse_version(APP_VERSION):
-                msg = f"Update available: v{tag} (current v{APP_VERSION})"
+            release_tag = None
+            release_url = ""
+            try:
+                rel = self._fetch_json(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest")
+                release_tag = (rel.get("tag_name") or "").lstrip("vV")
+                release_url = rel.get("html_url", "")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+
+            if release_tag and parse_version(release_tag) > parse_version(APP_VERSION):
+                msg = f"Update available: v{release_tag}"
                 self.root.after(0, lambda m=msg: self.update_lbl.config(text=m, fg="#f97316"))
                 if interactive:
-                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"{msg}\n\n{rel.get('html_url', '')}"))
+                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"{msg}\n\n{release_url}"))
                 return
 
-            commits_url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/main"
-            creq = urllib.request.Request(commits_url, headers={"User-Agent": f"NetWidget/{APP_VERSION}", "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(creq, timeout=10) as resp:
-                commit_data = json.loads(resp.read().decode("utf-8"))
+            commit_data = self._fetch_json(f"https://api.github.com/repos/{GITHUB_REPO}/commits/main")
             sha = (commit_data.get("sha") or "")[:7]
             seen = self.cfg.get("last_seen_commit", "")
             if sha and not seen:
                 self.cfg["last_seen_commit"] = sha
                 self.save_config()
             elif sha and sha != seen:
-                msg = f"Repo commit update: {sha}"
+                msg = f"Repo update: {sha}"
                 self.root.after(0, lambda m=msg: self.update_lbl.config(text=m, fg="#f97316"))
                 if interactive:
-                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Repo Update", f"New commit on main: {sha}"))
+                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"New commit on main: {sha}"))
             elif interactive:
-                self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"Up to date (v{APP_VERSION}, commit {sha or 'n/a'})."))
+                self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"Up to date (v{APP_VERSION})."))
         except Exception:
             if interactive:
-                self.root.after(0, lambda: messagebox.showwarning("NetWidget Update", "Could not check GitHub releases right now."))
+                self.root.after(0, lambda: messagebox.showwarning("NetWidget Update", "Could not check GitHub updates right now."))
 
     def monitor_github_loop(self):
         interval = max(60, int(self.cfg.get("update_check_interval_sec", 300)))

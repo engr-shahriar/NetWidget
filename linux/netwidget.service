@@ -1,0 +1,11 @@
+[Unit]
+Description=NetWidget Desktop Monitor
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/netwidget
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

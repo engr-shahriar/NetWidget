@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import messagebox
 import psutil
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 GITHUB_REPO = "engr-shahriar/NetWidget"
 CONFIG_PATH = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "NetWidget", "config.json")
 
@@ -25,6 +25,8 @@ DEFAULT_CONFIG = {
     "weather_lon": 90.4125,
     "weather_unit": "C",
     "auto_update_check": True,
+    "update_check_interval_sec": 300,
+    "last_seen_commit": "",
 }
 
 WEATHER_CODES = {
@@ -32,6 +34,13 @@ WEATHER_CODES = {
     45: "Fog", 48: "Rime Fog", 51: "Light Drizzle", 61: "Rain",
     71: "Snow", 80: "Showers", 95: "Thunderstorm",
 }
+
+def parse_version(v: str):
+    parts = []
+    for p in (v or "").lstrip("vV").split("."):
+        digits = "".join(ch for ch in p if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
 
 def fmt_rate(bps: float) -> str:
     if bps < 1024:
@@ -59,12 +68,7 @@ def get_non_loopback_interfaces():
     return result
 
 def fetch_public_ip_value():
-    endpoints = [
-        "https://api.ipify.org",
-        "https://ifconfig.me/ip",
-        "https://icanhazip.com",
-    ]
-    for url in endpoints:
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": f"NetWidget/{APP_VERSION}"})
             with urllib.request.urlopen(req, timeout=6) as resp:
@@ -132,11 +136,11 @@ class WindowsNetWidget:
 
         self.apply_style()
         self.root.after(200, self.tick)
-        threading.Thread(target=self.refresh_network_extras, daemon=True).start()
+        threading.Thread(target=self.refresh_public_ip_loop, daemon=True).start()
         if self.cfg.get("show_weather", True):
             threading.Thread(target=self.fetch_weather, daemon=True).start()
         if self.cfg.get("auto_update_check", True):
-            threading.Thread(target=self.check_github_update, daemon=True).start()
+            threading.Thread(target=self.monitor_github_loop, daemon=True).start()
 
     def load_config(self):
         cfg = dict(DEFAULT_CONFIG)
@@ -194,7 +198,7 @@ class WindowsNetWidget:
         menu.add_checkbutton(label="Show Public IP", command=self.toggle_public_ip, variable=tk.BooleanVar(value=self.cfg.get("show_public_ip", True)))
         menu.add_checkbutton(label="Show Clock (with seconds)", command=self.toggle_clock, variable=tk.BooleanVar(value=self.cfg.get("show_clock", True)))
         menu.add_checkbutton(label="Show Weather & Forecast", command=self.toggle_weather, variable=tk.BooleanVar(value=self.cfg.get("show_weather", True)))
-        menu.add_command(label="Refresh Public IP", command=lambda: threading.Thread(target=self.refresh_network_extras, daemon=True).start())
+        menu.add_command(label="Refresh Public IP", command=lambda: threading.Thread(target=self.fetch_public_ip_once, daemon=True).start())
         menu.add_command(label="Refresh Weather", command=lambda: threading.Thread(target=self.fetch_weather, daemon=True).start())
         menu.add_command(label="Check GitHub Updates", command=lambda: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start())
         menu.add_separator()
@@ -211,7 +215,7 @@ class WindowsNetWidget:
         self.save_config()
         self.apply_style()
         if self.cfg["show_public_ip"]:
-            threading.Thread(target=self.refresh_network_extras, daemon=True).start()
+            threading.Thread(target=self.fetch_public_ip_once, daemon=True).start()
 
     def toggle_clock(self):
         self.cfg["show_clock"] = not bool(self.cfg.get("show_clock", True))
@@ -225,19 +229,22 @@ class WindowsNetWidget:
         if self.cfg["show_weather"]:
             threading.Thread(target=self.fetch_weather, daemon=True).start()
 
-    def refresh_network_extras(self):
+    def fetch_public_ip_once(self):
+        ip = fetch_public_ip_value()
+        text = f"Public IP: {ip}" if ip else "Public IP: unavailable"
+        self.root.after(0, lambda t=text: self.pubip_lbl.config(text=t))
+
+    def refresh_public_ip_loop(self):
         while True:
             if self.cfg.get("show_public_ip", True):
-                ip = fetch_public_ip_value()
-                text = f"Public IP: {ip}" if ip else "Public IP: unavailable"
-                self.root.after(0, lambda t=text: self.pubip_lbl.config(text=t))
+                self.fetch_public_ip_once()
             time.sleep(300)
 
     def fetch_weather(self):
         try:
             lat = self.cfg.get("weather_lat", 23.8103)
             lon = self.cfg.get("weather_lon", 90.4125)
-            unit = "fahrenheit" if self.cfg.get("weather_unit", "C").upper() == "F" else "celsius"
+            unit = "fahrenheit" if str(self.cfg.get("weather_unit", "C")).upper() == "F" else "celsius"
             url = (
                 f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
                 f"&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code"
@@ -267,16 +274,38 @@ class WindowsNetWidget:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 rel = json.loads(resp.read().decode("utf-8"))
             tag = (rel.get("tag_name") or "").lstrip("vV")
-            if tag and tag != APP_VERSION:
+            if tag and parse_version(tag) > parse_version(APP_VERSION):
                 msg = f"Update available: v{tag} (current v{APP_VERSION})"
                 self.root.after(0, lambda m=msg: self.update_lbl.config(text=m, fg="#f97316"))
                 if interactive:
                     self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"{msg}\n\n{rel.get('html_url', '')}"))
+                return
+
+            commits_url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/main"
+            creq = urllib.request.Request(commits_url, headers={"User-Agent": f"NetWidget/{APP_VERSION}", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(creq, timeout=10) as resp:
+                commit_data = json.loads(resp.read().decode("utf-8"))
+            sha = (commit_data.get("sha") or "")[:7]
+            seen = self.cfg.get("last_seen_commit", "")
+            if sha and not seen:
+                self.cfg["last_seen_commit"] = sha
+                self.save_config()
+            elif sha and sha != seen:
+                msg = f"Repo commit update: {sha}"
+                self.root.after(0, lambda m=msg: self.update_lbl.config(text=m, fg="#f97316"))
+                if interactive:
+                    self.root.after(0, lambda: messagebox.showinfo("NetWidget Repo Update", f"New commit on main: {sha}"))
             elif interactive:
-                self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"You are on the latest version (v{APP_VERSION})."))
+                self.root.after(0, lambda: messagebox.showinfo("NetWidget Update", f"Up to date (v{APP_VERSION}, commit {sha or 'n/a'})."))
         except Exception:
             if interactive:
                 self.root.after(0, lambda: messagebox.showwarning("NetWidget Update", "Could not check GitHub releases right now."))
+
+    def monitor_github_loop(self):
+        interval = max(60, int(self.cfg.get("update_check_interval_sec", 300)))
+        while True:
+            self.check_github_update(interactive=False)
+            time.sleep(interval)
 
     def tick(self):
         now_mono = time.monotonic()

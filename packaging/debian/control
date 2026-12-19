@@ -8,4 +8,4 @@ Build-Depends: debhelper-compat (= 13)
 Package: netwidget
 Architecture: all
 Depends: python3, python3-gi, gir1.2-gtk-3.0
-Description: Cross-platform network monitoring widget (v1.4.4)
+Description: Cross-platform network monitoring widget (v1.4.5)

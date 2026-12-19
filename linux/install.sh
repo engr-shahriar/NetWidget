@@ -18,4 +18,4 @@ systemctl --user enable netwidget.service
 if systemctl --user is-active --quiet graphical-session.target 2>/dev/null || [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
     systemctl --user restart netwidget.service || /usr/local/bin/netwidget >/dev/null 2>&1 &
 fi
-echo "NetWidget v1.4.4 installed and configured automatically."
+echo "NetWidget v1.4.5 installed and configured automatically."

@@ -14,4 +14,4 @@ if (Test-Path $exeSrc) {
     & (Join-Path $PSScriptRoot "build-exe.ps1")
     Start-Process -FilePath (Join-Path $dest "NetWidget.exe") -WorkingDirectory $dest
 }
-Write-Host "Updated NetWidget v1.4.4 on Windows 11."
+Write-Host "Updated NetWidget v1.4.5 on Windows 11."
